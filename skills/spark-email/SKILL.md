@@ -37,4 +37,4 @@ One reply at a time: the next `create_reply_draft` needs Spark's Message menu, w
 - Drafts and sent copies show up in `messages.sqlite` (`inDrafts`, `inSent`, `inReplyTo`, `conversationPk`). `shortBody` is truncated; `get_email` has the full text.
 - There is no Send menu item. Sending is Cmd+Return in the focused composer.
 - Needs Accessibility permission (System Events) for the process running the MCP server, plus Screen Recording to take screenshots for checking.
-- Harut-style gaps: if `search_emails` and the database both lack the email, Spark never synced it. Give Nick the text on the clipboard (`pbcopy`) and say which thread to paste it into.
+- Missing emails: if `search_emails` and the database both lack an email, check UChicago Gmail in Chrome (`mail.google.com/mail/u/1`). Some mail reaches only that Google mailbox, which Spark doesn't sync. Take the sender's name, address, Cc list and subject from there, then make a `create_new_draft` with `Re: <subject>`. It won't thread, and Nick has accepted that (Dec 8, Harut and Bilal).
