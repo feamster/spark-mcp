@@ -2,6 +2,7 @@
 """Spark MCP Server - Access Spark Desktop transcripts, emails, and calendar."""
 
 import asyncio
+import contextlib
 import json
 import os
 import sqlite3
@@ -13,6 +14,7 @@ from mcp.types import CallToolResult, ListToolsResult, Tool, TextContent, GetPro
 from mcp.server.stdio import stdio_server
 from .database import QueryTimeout, SparkDatabase
 from .pdf_operations import pdf_ops
+from . import compose
 
 
 # Initialize database (errors will be logged by MCP framework)
@@ -156,6 +158,48 @@ Note: Spark Desktop owns mail sync. This MCP reads its store; if accounts are st
                 "messagePk": {"type": "number", "description": "Message ID"}
             },
             "required": ["messagePk"]
+        }
+    ),
+    Tool(
+        name="create_reply_draft",
+        description="""Create a THREADED reply draft in Spark Desktop to an existing email.
+
+Opens the original in Spark, clicks Message > Reply (or Reply to All), pastes `body`, then confirms
+in Spark's database that the draft carries In-Reply-To. Spark fills To: as "Name <email>", the Re:
+subject and threading. ALWAYS use this (never mailto / create_new_draft) when answering an email.
+
+Default is draft only: the user reads and clicks Send. Set send=true ONLY when the user has
+explicitly said to send this message. Body is plain text: greeting, text, signoff; no quoted history.""",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "messagePk": {"type": "number", "description": "messagePk of the email being answered"},
+                "body": {"type": "string", "description": "Plain-text reply body"},
+                "reply_all": {"type": "boolean", "default": False},
+                "send": {"type": "boolean", "default": False,
+                         "description": "Send immediately. Only when the user explicitly asked."}
+            },
+            "required": ["messagePk", "body"]
+        }
+    ),
+    Tool(
+        name="create_new_draft",
+        description="""Open a NEW (non-reply) message draft in Spark Desktop via mailto.
+
+Recipients must be "Name <email>"; a bare address is resolved to the display name Spark has seen
+for it, else the call fails. Not for replies (mailto cannot thread): use create_reply_draft.
+Default is draft only; send=true only when the user explicitly said to send.""",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "to": {"type": "array", "items": {"type": "string"}, "description": "['Name <email>', ...]"},
+                "cc": {"type": "array", "items": {"type": "string"}},
+                "bcc": {"type": "array", "items": {"type": "string"}},
+                "subject": {"type": "string"},
+                "body": {"type": "string"},
+                "send": {"type": "boolean", "default": False}
+            },
+            "required": ["to", "subject", "body"]
         }
     ),
     Tool(
@@ -600,6 +644,31 @@ def _call_tool_sync(name: str, arguments: Any) -> Sequence[TextContent]:
             if result is None:
                 return [TextContent(type="text", text="Email not found")]
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
+
+        elif name in ("create_reply_draft", "create_new_draft"):
+            connect = lambda: contextlib.closing(db._connect_messages())
+            try:
+                if name == "create_reply_draft":
+                    result = compose.create_reply_draft(
+                        connect,
+                        int(arguments["messagePk"]),
+                        arguments["body"],
+                        reply_all=bool(arguments.get("reply_all", False)),
+                        send=bool(arguments.get("send", False)),
+                    )
+                else:
+                    result = compose.create_new_draft(
+                        connect,
+                        to=list(arguments["to"]),
+                        subject=arguments["subject"],
+                        body=arguments["body"],
+                        cc=arguments.get("cc"),
+                        bcc=arguments.get("bcc"),
+                        send=bool(arguments.get("send", False)),
+                    )
+            except compose.ComposeError as e:
+                return [TextContent(type="text", text=f"Error: {e}")]
+            return [TextContent(type="text", text=json.dumps(result, indent=2, default=str))]
 
         elif name == "find_action_items":
             result = db.find_action_items(

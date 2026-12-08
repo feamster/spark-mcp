@@ -261,10 +261,20 @@ Get overview statistics.
 
 **Total: 228 kept transcripts** (233 including deleted)
 
+## Drafting email (create_reply_draft, create_new_draft)
+
+These two tools drive the Spark Desktop app; they do not write to its database.
+
+- `create_reply_draft` opens the original message by Spark backlink, clicks Message > Reply, pastes the body, and verifies the saved draft (threaded, body present). It sends only with `send=true`.
+- `create_new_draft` opens a mailto compose. Every recipient is `Name <email>`.
+- Spark adds the signature ("-Nick"), so a trailing "-Nick" in the body is stripped.
+- They need Accessibility permission (System Events) for the app running the server, and Spark comes to the front while they type.
+- How to use them (rules, style, debugging) is in the `spark-email` skill, `skills/spark-email/SKILL.md`. Symlink it to `~/.claude/skills/spark-email`.
+
 ## Safety Features
 
-- ✅ Read-only database access
-- ✅ No writes or modifications
+- ✅ Read-only database access (drafting goes through the Spark app UI)
+- ✅ No direct writes to Spark's databases
 - ✅ Graceful handling of schema changes
 - ✅ Safe concurrent access with Spark
 
