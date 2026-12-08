@@ -22,7 +22,12 @@
       "Bash(git pull:*)",
       "Bash(make:*)",
       "Bash(open:*)",
-      "Bash(git stash:*)"
+      "Bash(git stash:*)",
+      "mcp__spark__search_meeting_transcripts",
+      "mcp__spark__search_emails",
+      "mcp__spark__list_emails",
+      "mcp__spark__get_email",
+      "mcp__calendar__find_meetings_with_person"
     ],
     "deny": [],
     "ask": []
