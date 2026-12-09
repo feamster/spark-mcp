@@ -164,7 +164,8 @@ Note: Spark Desktop owns mail sync. This MCP reads its store; if accounts are st
         name="create_reply_draft",
         description="""Create a THREADED reply draft in Spark Desktop to an existing email.
 
-Opens the original in Spark, clicks Message > Reply (or Reply to All), pastes `body`, then confirms
+Opens the original in Spark, clicks Message > Reply (or Reply to All; if no draft appears, presses the message's
+own Reply button instead), pastes `body`, then confirms
 in Spark's database that the draft carries In-Reply-To. Spark fills To: as "Name <email>", the Re:
 subject and threading. ALWAYS use this (never mailto / create_new_draft) when answering an email.
 

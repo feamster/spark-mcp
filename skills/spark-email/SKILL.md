@@ -25,7 +25,7 @@ Nick reads and sends his own mail from Spark Desktop. Claude's job is to put a c
 | Tool | Use |
 |---|---|
 | `search_emails` / `get_email` | Find the email and its `messagePk`, and read it before replying. |
-| `create_reply_draft(messagePk, body, reply_all=false, send=false)` | Threaded reply. Opens the message in Spark by backlink, clicks Message > Reply, waits for Spark's draft, pastes the body, and verifies it in the database. Spark replies to the **latest** message in the conversation (e.g. a later follow-up from the sender), which is what you want. |
+| `create_reply_draft(messagePk, body, reply_all=false, send=false)` | Threaded reply. Opens the message in Spark by backlink, clicks Message > Reply, waits for Spark's draft (if none appears, it presses the message's own Reply button instead; the result's `method` says which, and with `"button"` check To/Cc because that button may reply to all), pastes the body, and verifies it in the database. Spark replies to the **latest** message in the conversation (e.g. a later follow-up from the sender), which is what you want. |
 | `create_new_draft(to, subject, body, cc, bcc, send=false)` | Brand-new message only (no thread to join). |
 
 One reply at a time: the next `create_reply_draft` needs Spark's Message menu, which disappears while a composer has focus. If a call errors with "Message menu never appeared", the previous composer is still focused. Send or close it in Spark, then retry.
@@ -35,6 +35,7 @@ One reply at a time: the next `create_reply_draft` needs Spark's Message menu, w
 - Backlink: `readdle-spark://bl=` + base64 of `A:<account address>;ID:<Message-ID without angle brackets>`. The account address is `accounts.additionalInfo.accountAddress` for the message's `accountPk`. With angle brackets, Spark says "message not found".
 - Senders Nick hasn't accepted show as "Message is hidden — You blocked …" in Spark's Gatekeeper. Reply still works; don't unblock anyone without asking.
 - Drafts and sent copies show up in `messages.sqlite` (`inDrafts`, `inSent`, `inReplyTo`, `conversationPk`). `shortBody` is truncated; `get_email` has the full text.
+- Two reply strategies (`_REPLY_STRATEGIES` in compose.py): `menu` (System Events clicks Message > Reply) and `button` (AXPress on the message's Reply button). On one Mac (Spark 3.32.0, likely newer than the other laptop's, Dec 8 2026) the menu click and Cmd+R did nothing while the on-message button worked. Spark is Electron: its buttons only appear in the accessibility tree after `AXManualAccessibility` is set on the app, which needs pyobjc (JXA's bridge fails with -25200).
 - There is no Send menu item. Sending is Cmd+Return in the focused composer.
 - Needs Accessibility permission (System Events) for the process running the MCP server, plus Screen Recording to take screenshots for checking.
 - Missing emails: if `search_emails` and the database both lack an email, check UChicago Gmail in Chrome (`mail.google.com/mail/u/1`). Some mail reaches only that Google mailbox, which Spark doesn't sync. Take the sender's name, address, Cc list and subject from there, then make a `create_new_draft` with `Re: <subject>`. It won't thread, and Nick has accepted that (Dec 8, Harut and Bilal).

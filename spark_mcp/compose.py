@@ -7,7 +7,10 @@ replies therefore drive Spark's own Reply:
 1. Look the original up in Spark's database (Message-ID + account address).
 2. Open it with a Spark backlink:
    readdle-spark://bl=<base64("A:<account>;ID:<message-id without <>>")>
-3. Click Message > Reply (or Reply to All) via System Events.
+3. Open a reply composer, trying two strategies in order until a draft
+   appears: (a) "menu": click Message > Reply (or Reply to All) via System
+   Events; (b) "button": press the message's own Reply button, found in the
+   accessibility tree (needs pyobjc). See _REPLY_STRATEGIES.
 4. Paste the body from the clipboard (the user's clipboard is restored).
 5. Confirm in the database that a draft with In-Reply-To = original exists.
 
@@ -141,7 +144,10 @@ def resolve_recipient(conn: sqlite3.Connection, value: str) -> str:
 
 # -------------------------------------------------------------- actions
 
-def _open_and_click(url: str, menu_item: str) -> None:
+def _reply_via_menu(url: str, reply_all: bool) -> None:
+    """Strategy 1: open the message by backlink and click Message > Reply
+    (or Reply to All) in the menu bar via System Events."""
+    menu_item = "Reply to All" if reply_all else "Reply"
     subprocess.run(["open", "-a", SPARK_APP, url], check=True)
     # The Message menu only exists while a message view (not a composer) has
     # focus. An open composer from a previous draft hides it, so wait for it.
@@ -165,6 +171,63 @@ def _open_and_click(url: str, menu_item: str) -> None:
         f'tell application "System Events" to tell process "{SPARK_APP}" to '
         f'click menu item "{menu_item}" of menu 1 of menu bar item "Message" of menu bar 1',
     )
+
+
+def _reply_via_button(url: str, reply_all: bool) -> None:
+    """Strategy 2: open the message by backlink and press the Reply button on
+    the message itself, found through the accessibility tree.
+
+    On some Macs Spark ignores the scripted menu click (and Cmd+R) while the
+    message's own Reply button still works (Dec 8 2026, during a Zoom call).
+    Spark is Electron, so its web content is only in the accessibility tree
+    after AXManualAccessibility is set on the app. Each message in the thread
+    has its own Reply/Forward buttons; the last Reply belongs to the latest
+    message, which is the one Spark's menu Reply answers too."""
+    try:
+        from ApplicationServices import (  # pyobjc, macOS only
+            AXUIElementCopyAttributeValue, AXUIElementCreateApplication,
+            AXUIElementPerformAction, AXUIElementSetAttributeValue)
+        from CoreFoundation import kCFBooleanTrue
+    except ImportError as e:
+        raise ComposeError(f"Reply-button fallback needs pyobjc-framework-ApplicationServices: {e}")
+
+    def attr(el, name):
+        err, val = AXUIElementCopyAttributeValue(el, name, None)
+        return val if err == 0 else None
+
+    pids = subprocess.run(["pgrep", "-x", SPARK_APP], capture_output=True, text=True).stdout.split()
+    if not pids:
+        raise ComposeError("Spark Desktop is not running")
+    app = AXUIElementCreateApplication(int(pids[0]))
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility", kCFBooleanTrue)
+
+    subprocess.run(["open", "-a", SPARK_APP, url], check=True)
+    wanted = ("Reply All", "Reply to All", "Reply") if reply_all else ("Reply",)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        buttons: Dict[str, list] = {w: [] for w in wanted}
+
+        def walk(el, depth=0):
+            if depth > 40:
+                return
+            if attr(el, "AXRole") == "AXButton":
+                desc = attr(el, "AXDescription") or attr(el, "AXTitle")
+                if desc in buttons:
+                    buttons[desc].append(el)
+            for child in attr(el, "AXChildren") or []:
+                walk(child, depth + 1)
+
+        for win in attr(app, "AXWindows") or []:
+            walk(win)
+        for label in wanted:
+            if buttons[label]:
+                _osascript(f'tell application "{SPARK_APP}" to activate')
+                err = AXUIElementPerformAction(buttons[label][-1], "AXPress")
+                if err != 0:
+                    raise ComposeError(f"AXPress on Spark's {label} button failed (AX error {err})")
+                return
+    raise ComposeError("Spark's Reply button never appeared on the message (fallback).")
 
 
 _SIGNOFF_RE = re.compile(r"\n\s*-\s*Nick\s*$", re.I)
@@ -213,6 +276,15 @@ def _new_reply_row(conn, conversation_pk: int, after_pk: int, want: str = "draft
     return dict(row) if row else None
 
 
+# Ways to get Spark to open a reply composer, tried in order until one yields
+# a saved draft: (name, function, seconds to wait for the draft or None for
+# the caller's wait_seconds). The menu is quick to fail, so it waits less.
+_REPLY_STRATEGIES = (
+    ("menu", _reply_via_menu, 6),
+    ("button", _reply_via_button, None),
+)
+
+
 def create_reply_draft(connect, message_pk: int, body: str, reply_all: bool = False,
                        send: bool = False, wait_seconds: float = 12) -> Dict[str, Any]:
     """Threaded reply to an existing message. `connect` returns a fresh
@@ -228,25 +300,46 @@ def create_reply_draft(connect, message_pk: int, body: str, reply_all: bool = Fa
         ref = _message_ref(conn, message_pk)
         start_pk = _max_pk(conn)
     url = backlink(ref["account"], ref["messageId"])
-    _open_and_click(url, "Reply to All" if reply_all else "Reply")
 
-    # 1. Wait until Spark has created (and saved) the empty reply draft: the
-    #    composer is ready for input only then. Pasting earlier gets lost.
-    draft = None
-    deadline = time.monotonic() + wait_seconds
-    while time.monotonic() < deadline:
-        time.sleep(1)
-        with connect() as conn:
-            draft = _new_reply_row(conn, ref["conversationPk"], start_pk)
-        if draft:
-            break
+    def wait_for_draft(seconds: float):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            with connect() as conn:
+                row = _new_reply_row(conn, ref["conversationPk"], start_pk)
+            if row:
+                return row
+        return None
+
     result: Dict[str, Any] = {
         "repliedTo": {"messagePk": ref["pk"], "subject": ref["subject"], "from": ref["messageFrom"]},
-        "draft": None, "threaded": False, "bodyVerified": False, "sent": False,
+        "draft": None, "threaded": False, "bodyVerified": False, "sent": False, "method": None,
     }
+
+    # 1. Open a reply composer and wait until Spark has created (and saved)
+    #    the empty draft: the composer is ready for input only then, and a
+    #    paste before that is lost. Try each strategy until one yields a draft.
+    draft = None
+    failures: List[str] = []
+    for name, start_reply, wait in _REPLY_STRATEGIES:
+        try:
+            start_reply(url, reply_all)
+        except ComposeError as e:
+            failures.append(f"{name}: {e}")
+            continue
+        draft = wait_for_draft(wait or wait_seconds)
+        if draft:
+            result["method"] = name
+            break
+        failures.append(f"{name}: no draft appeared")
+    if failures:
+        result["failedMethods"] = failures
     if not draft:
         result["warning"] = "Spark never created a reply draft in this conversation; check the Spark window."
         return result
+    if result["method"] == "button" and not reply_all:
+        result["note"] = ("Made with the message's Reply button, which follows Spark's reply setting "
+                          "and may reply to all; check To/Cc.")
     time.sleep(0.8)
     _paste(text)
 

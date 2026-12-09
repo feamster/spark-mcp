@@ -265,7 +265,7 @@ Get overview statistics.
 
 These two tools drive the Spark Desktop app; they do not write to its database.
 
-- `create_reply_draft` opens the original message by Spark backlink, clicks Message > Reply, pastes the body, and verifies the saved draft (threaded, body present). It sends only with `send=true`.
+- `create_reply_draft` opens the original message by Spark backlink, clicks Message > Reply (falling back to the message's own Reply button, pressed through the accessibility tree, if the menu yields no draft), pastes the body, and verifies the saved draft (threaded, body present). It sends only with `send=true`.
 - `create_new_draft` opens a mailto compose. Every recipient is `Name <email>`.
 - Spark adds the signature ("-Nick"), so a trailing "-Nick" in the body is stripped.
 - They need Accessibility permission (System Events) for the app running the server, and Spark comes to the front while they type.
